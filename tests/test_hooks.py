@@ -39,6 +39,15 @@ def test_timeline_drop_unpromotes_a_chain(t):
         t.eq(t.iface(lvl), None, lvl.path)
 
 
+def test_timeline_drop_unpromotes_a_header(t):
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.par.tx, t.root)
+    header = t.iface(t.c).parGroups[0]
+    t.promote.OnTimelineDrop([header])
+    for lvl in t.levels():
+        t.eq(t.iface(lvl), None, lvl.path)
+
+
 def test_timeline_drop_of_a_plain_builtin_is_refused(t):
     before = t.snapshot()
     t.promote.OnTimelineDrop([t.xf.par.rotate])

@@ -690,14 +690,43 @@ class PromoteExt:
     # ======================================================================
     # Unpromote
     # ======================================================================
+    @staticmethod
+    def _is_header(par):
+        if isinstance(par, ParGroup):
+            return len(par) > 0 and par[0].style == 'Header'
+        return isinstance(par, Par) and par.style == 'Header'
+
+    @staticmethod
+    def _header_members(header):
+        """All parameters under `header` on its page, up to the next Header."""
+        page = header.page
+        if page is None:
+            return ()
+        members = []
+        collecting = False
+        for pg in page.parGroups:
+            p0 = pg[0]
+            if p0.style == 'Header':
+                if collecting:
+                    break
+                if p0.isSamePar(header):
+                    collecting = True
+                continue
+            if collecting:
+                members.extend(pg[0].tuplet)
+        return tuple(members)
+
     def Unpromote(self, par):
-        """Cut the promote chain at the dragged parameter or group.
+        """Cut the promote chain at the dragged parameter, group, or header.
 
         A ParGroup removes every member that is in a promote chain, whether
         they were promoted together or one by one. A Par removes only that
-        parameter. The other axes of a group promoted together stay promoted:
-        TouchDesigner cannot delete one member of a custom group, so those
-        axes are recreated as their own parameters and keep their binds.
+        parameter. A Header removes every parameter under it up to the next
+        header, and deletes the header itself when it is custom (including an
+        empty custom header). The other axes of a group promoted together
+        stay promoted: TouchDesigner cannot delete one member of a custom
+        group, so those axes are recreated as their own parameters and keep
+        their binds.
 
         The dragged parameter and every master above it are deleted. The
         parameter bound directly below becomes a constant and keeps its
@@ -713,7 +742,17 @@ class PromoteExt:
         parameter or a promote chain. Raises PromoteError (and changes
         nothing) when the cut would break some other bind.
         """
-        members = self._drag_members(par)
+        header = None
+        if self._is_header(par):
+            header = par[0] if isinstance(par, ParGroup) else par
+            members = self._header_members(header)
+            if not members:
+                if not header.isCustom:
+                    return None
+                members = (header,)
+                header = None
+        else:
+            members = self._drag_members(par)
         cuts = []
         for m in members:
             cut = self._cut_member(m)
@@ -729,10 +768,14 @@ class PromoteExt:
         held, groups, owners = self._removal_plan(cuts)
         values = [(p, p.eval()) for p in held]
 
-        stem = (members[0].name if len(members) == 1 and
-                len(members[0].tuplet) > 1 else members[0].tupletName)
-        ui.undo.startBlock('Unpromote %s.%s'
-                           % (members[0].owner.name, stem))
+        if header is not None:
+            label = 'Unpromote %s.%s' % (
+                header.owner.name, header.label or header.name)
+        else:
+            stem = (members[0].name if len(members) == 1 and
+                    len(members[0].tuplet) > 1 else members[0].tupletName)
+            label = 'Unpromote %s.%s' % (members[0].owner.name, stem)
+        ui.undo.startBlock(label)
         try:
             for p, value in values:
                 self._release_bind(p)
@@ -743,6 +786,11 @@ class PromoteExt:
             removed = []
             for ginfo in groups:
                 removed.extend(self._cut_group(ginfo))
+            if (header is not None and header.isCustom
+                    and not self._on_interface(header)):
+                hg = header.parGroup
+                if hg is not None:
+                    hg.destroy()
             for comp in owners:
                 self._cleanup_page(comp)
         except Exception as e:
@@ -750,8 +798,8 @@ class PromoteExt:
             ui.undo.undo()
             raise PromoteError('%s' % e)
         ui.undo.endBlock()
-        self._say('removed %s (%d levels)'
-                  % (', '.join(removed), len(removed)))
+        shown = ', '.join(removed[:8]) + (' ...' if len(removed) > 8 else '')
+        self._say('removed %s (%d)' % (shown, len(removed)))
         return removed
 
     def _removal_plan(self, cuts):
@@ -1487,12 +1535,12 @@ class PromoteExt:
     # drop entry points
     # ======================================================================
     def OnTimelineDrop(self, items):
-        """A parameter was dropped on the empty area of the bottom bar.
+        """A parameter or header was dropped on the empty area of the bottom bar.
 
         A custom parameter is deleted even when it is not in a promote chain.
         In a chain, every master above it goes too, and the parameter directly
-        below becomes a constant. A built-in parameter that is not in a chain
-        is left alone.
+        below becomes a constant. A header removes every parameter under it in
+        one step. A built-in parameter that is not in a chain is left alone.
         """
         pars = [i for i in items if isinstance(i, (Par, ParGroup))]
         if not pars:

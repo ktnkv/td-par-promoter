@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- Drop a header onto the empty area at the bottom right of the timeline to unpromote every parameter under that header (and all masters above them) in one undo step. On another custom page, or when the header is empty, the header and the custom parameters under it are deleted as well. If any parameter in the section has a foreign bind, the drop is refused and nothing changes.
+
 ## 0.6.4
 
 ### Added

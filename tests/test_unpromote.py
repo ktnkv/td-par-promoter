@@ -126,3 +126,113 @@ def test_one_undo_step_is_enough(t):
     t.eq(t.iface(t.root), None, 'after redo')
     ui.undo.undo()
     t.no_errors()
+
+
+def test_header_unpromotes_all_parameters_under_it(t):
+    t.xf.par.rotate = 40
+    t.xf.par.tx = 0.2
+    t.xf.par.ty = 0.3
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.parGroup.t, t.root)
+    header = t.iface(t.c).parGroups[0]
+    t.eq(header[0].style, 'Header')
+    t.promote.Unpromote(header)
+    for lvl in t.levels():
+        t.eq(t.iface(lvl), None, lvl.path)
+    t.eq(t.xf.par.rotate.mode, ParMode.CONSTANT)
+    t.eq(t.xf.par.tx.mode, ParMode.CONSTANT)
+    t.eq(t.xf.par.ty.mode, ParMode.CONSTANT)
+    t.near(t.xf.par.rotate.eval(), 40, 'rotate value')
+    t.near(t.xf.par.tx.eval(), 0.2, 'tx value')
+    t.near(t.xf.par.ty.eval(), 0.3, 'ty value')
+    t.no_errors()
+
+
+def test_header_at_middle_level_cuts_above_and_keeps_below(t):
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.par.tx, t.root)
+    t.root.par.Abcxfrotate = 55
+    t.root.par.Abcxftx = 0.4
+    header = t.iface(t.b).parGroups[0]
+    t.eq(header[0].style, 'Header')
+    t.promote.Unpromote(header)
+    for lvl in (t.b, t.a, t.root):
+        t.eq(t.iface(lvl), None, lvl.path)
+    t.eq(t.c.par.Xfrotate.mode, ParMode.CONSTANT)
+    t.eq(t.c.par.Xftx.mode, ParMode.CONSTANT)
+    t.near(t.c.par.Xfrotate.eval(), 55, 'rotate preserved')
+    t.near(t.c.par.Xftx.eval(), 0.4, 'tx preserved')
+    t.chain_ok(t.xf.par.rotate, t.c.par.Xfrotate)
+    t.chain_ok(t.xf.par.tx, t.c.par.Xftx)
+    t.no_errors()
+
+
+def test_header_leaves_other_headers_untouched(t):
+    t.promote.Promote(t.src.par.colorr, t.root)
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.par.tx, t.root)
+    xf_header = next(pg for pg in t.iface(t.root).parGroups
+                     if pg[0].style == 'Header' and pg[0].label == 'a.b.c.xf')
+    t.promote.Unpromote(xf_header)
+    t.eq(t.headers(t.root), ['a.b.c.src'])
+    t.eq(t.names(t.root), ['Abcsrccolorr'])
+    t.eq(t.a.par.Bcxfrotate.mode, ParMode.CONSTANT)
+    t.eq(t.a.par.Bcxftx.mode, ParMode.CONSTANT)
+    t.chain_ok(t.src.par.colorr, t.root.par.Abcsrccolorr)
+    t.no_errors()
+
+
+def test_header_with_mixed_depth_chains(t):
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.par.tx, t.b)
+    header = t.iface(t.c).parGroups[0]
+    t.promote.Unpromote(header)
+    for lvl in t.levels():
+        t.eq(t.iface(lvl), None, lvl.path)
+    t.eq(t.xf.par.rotate.mode, ParMode.CONSTANT)
+    t.eq(t.xf.par.tx.mode, ParMode.CONSTANT)
+    t.no_errors()
+
+
+def test_header_refuses_when_any_member_has_foreign_bind(t):
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.par.tx, t.root)
+    extra = t.a.create(transformTOP, 'extra')
+    extra.par.rotate.bindExpr = 'parent().par.Bcxfrotate'
+    extra.par.rotate.mode = ParMode.BIND
+    header = t.iface(t.c).parGroups[0]
+    t.raises(t.promote.Unpromote, header)
+
+
+def test_empty_custom_header_is_deleted(t):
+    page = t.b.appendCustomPage(t.page)
+    h = page.appendHeader('Emptyhdr', label='Empty')
+    t.promote.Unpromote(h)
+    t.eq(t.iface(t.b), None)
+
+
+def test_header_on_non_interface_page_deletes_section_and_header(t):
+    page = t.b.appendCustomPage('Other')
+    page.appendHeader('H1', label='First')
+    page.appendFloat('P1')
+    page.appendFloat('P2')
+    page.appendHeader('H2', label='Second')
+    page.appendFloat('P3')
+    t.promote.Unpromote(t.b.parGroup.H1)
+    other = next(p for p in t.b.customPages if p.name == 'Other')
+    t.eq([pg.name for pg in other.parGroups], ['H2', 'P3'])
+
+
+def test_header_one_undo_step_restores_all(t):
+    t.promote.Promote(t.xf.par.rotate, t.root)
+    t.promote.Promote(t.xf.parGroup.t, t.root)
+    before = t.snapshot()
+    header = t.iface(t.c).parGroups[0]
+    t.promote.Unpromote(header)
+    ui.undo.undo()
+    t.eq(t.snapshot(), before, 'after one undo')
+    ui.undo.redo()
+    t.eq(t.iface(t.root), None, 'after redo root')
+    t.eq(t.iface(t.c), None, 'after redo c')
+    ui.undo.undo()
+    t.no_errors()
